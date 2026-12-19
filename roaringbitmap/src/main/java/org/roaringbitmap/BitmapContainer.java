@@ -1101,9 +1101,70 @@ public final class BitmapContainer extends Container implements Cloneable {
   }
 
   @Override
+  public Container or(final Container value2) {
+    if (value2 instanceof BitmapContainer) {
+      return orWithoutCopyIfPossible((BitmapContainer) value2);
+    }
+    return super.or(value2);
+  }
+
+  @Override
   public Container or(final BitmapContainer value2) {
     BitmapContainer value1 = this.clone();
     return value1.ior(value2);
+  }
+
+  private Container orWithoutCopyIfPossible(final BitmapContainer value2) {
+    if (cardinality >= 0 && value2.cardinality >= 0) {
+      final long cardinalitySum = (long) cardinality + value2.cardinality;
+      if (cardinalitySum < MAX_CAPACITY) {
+        return orWithoutCopy(value2);
+      }
+      if (cardinalitySum == MAX_CAPACITY
+          && bitmap.length == MAX_CAPACITY_LONG
+          && value2.bitmap.length == MAX_CAPACITY_LONG
+          && isDisjoint(value2)) {
+        return RunContainer.full();
+      }
+    }
+    return or(value2);
+  }
+
+  private boolean isDisjoint(final BitmapContainer value2) {
+    for (int k = 0; k < MAX_CAPACITY_LONG; ++k) {
+      if ((bitmap[k] & value2.bitmap[k]) != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Container orWithoutCopy(final BitmapContainer value2) {
+    final long[] answerBitmap = new long[bitmap.length];
+    final int commonLength = Math.min(bitmap.length, value2.bitmap.length);
+    int newCardinality = 0;
+    long anyIntersection = 0;
+    for (int k = 0; k < commonLength; ++k) {
+      final long leftWord = bitmap[k];
+      final long rightWord = value2.bitmap[k];
+      final long word = leftWord | rightWord;
+      answerBitmap[k] = word;
+      anyIntersection |= leftWord & rightWord;
+    }
+    for (int k = commonLength; k < bitmap.length; ++k) {
+      answerBitmap[k] = bitmap[k];
+    }
+    if (anyIntersection == 0 && bitmap.length == value2.bitmap.length) {
+      newCardinality = cardinality + value2.cardinality;
+    } else {
+      for (int k = 0; k < bitmap.length; ++k) {
+        newCardinality += Long.bitCount(answerBitmap[k]);
+      }
+    }
+    if (newCardinality == MAX_CAPACITY) {
+      return RunContainer.full();
+    }
+    return new BitmapContainer(answerBitmap, newCardinality);
   }
 
   @Override
@@ -1486,12 +1547,15 @@ public final class BitmapContainer extends Container implements Cloneable {
     int bufferEndPos = offset + endValue;
     for (int wordIndex = 0; wordIndex < bitmap.length; wordIndex++) {
       long word = bitmap[wordIndex];
-      int bufferWordStart = offset + (wordIndex << 6);
-      int bufferWordEnd = bufferWordStart + 64;
-      if (bufferWordStart >= bufferEndPos) {
+      int containerWordStart = wordIndex << 6;
+      // Clip in container coordinates. The relative word end wraps at 2^31, and a
+      // negative offset makes an unsigned comparison of those offsets take the whole word.
+      if (containerWordStart >= endValue) {
         return;
       }
-      if (bufferEndPos < bufferWordEnd) {
+      int bufferWordStart = offset + containerWordStart;
+      int containerWordEnd = containerWordStart + 64;
+      if (endValue < containerWordEnd) {
         // we end on this word
 
         // some special cases for efficiency
@@ -1524,7 +1588,7 @@ public final class BitmapContainer extends Container implements Cloneable {
           return;
         }
       } else {
-        addWholeWordToRangeConsumer(word, bufferWordStart, bufferWordEnd, rrc);
+        addWholeWordToRangeConsumer(word, bufferWordStart, bufferWordStart + 64, rrc);
       }
     }
   }
@@ -1915,15 +1979,15 @@ final class ReverseBitmapContainerCharIterator implements PeekableCharIterator {
     if (maxval < (position + 1) * 64) {
       if (maxval < position * 64) {
         position = maxval / 64;
+        word = bitmap[position];
       }
-      long currentWord = bitmap[position];
-      currentWord &= ~0L >>> (63 - (maxval & 63));
-      while (currentWord == 0 && position > 0) {
+      // Mask the current word. Reloading it would restore bits next() already cleared.
+      word &= ~0L >>> (63 - (maxval & 63));
+      while (word == 0 && position > 0) {
         position--;
-        currentWord = bitmap[position];
+        word = bitmap[position];
       }
-      word = currentWord;
-      if (currentWord == 0) {
+      if (word == 0) {
         // no value at or below maxval in this container
         position = -1;
       }
