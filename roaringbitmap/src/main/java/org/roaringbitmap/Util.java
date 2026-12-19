@@ -309,10 +309,14 @@ public final class Util {
   public static void fillArrayAND(
       final char[] container, final long[] bitmap1, final long[] bitmap2) {
     int pos = 0;
-    if (bitmap1.length != bitmap2.length) {
+    // A container is 1024 words. A longer array is caller scratch, not more bits.
+    int maxWords = BitmapContainer.MAX_CAPACITY / 64;
+    int n1 = bitmap1.length < maxWords ? bitmap1.length : maxWords;
+    int n2 = bitmap2.length < maxWords ? bitmap2.length : maxWords;
+    if (n1 != n2) {
       throw new IllegalArgumentException("not supported");
     }
-    for (int k = 0; k < bitmap1.length; ++k) {
+    for (int k = 0; k < n1; ++k) {
       long bitset = bitmap1[k] & bitmap2[k];
       while (bitset != 0) {
         container[pos++] = (char) (k * 64 + numberOfTrailingZeros(bitset));
@@ -1301,7 +1305,14 @@ public final class Util {
     if (numContainers == 0) {
       return new char[0];
     }
-    return BitSetUtil.arrayContainerBufferOf(0, words.length, numContainers, words);
+    // Keys are 16-bit. Words past a container are not keys, even if the caller
+    // buffer is longer.
+    int keyWords = words.length;
+    int maxWords = BitmapContainer.MAX_CAPACITY / 64;
+    if (keyWords > maxWords) {
+      keyWords = maxWords;
+    }
+    return BitSetUtil.arrayContainerBufferOf(0, keyWords, numContainers, words);
   }
 
   /**
@@ -1316,9 +1327,25 @@ public final class Util {
    * @param array container (should be sufficiently large)
    */
   public static void fillArray(long[] bitmap, final char[] array) {
+    fillArray(bitmap, array, bitmap.length);
+  }
+
+  /**
+   * Fill the array with set bits from the first {@code words} of {@code bitmap}.
+   *
+   * @param bitmap source bitmap
+   * @param array container (should be sufficiently large)
+   * @param words how many words to read. Words past a container are not bits.
+   */
+  public static void fillArray(long[] bitmap, final char[] array, int words) {
     int pos = 0;
     int base = 0;
-    for (int k = 0; k < bitmap.length; ++k) {
+    int maxWords = BitmapContainer.MAX_CAPACITY / 64;
+    int n = words < bitmap.length ? words : bitmap.length;
+    if (n > maxWords) {
+      n = maxWords;
+    }
+    for (int k = 0; k < n; ++k) {
       long bitset = bitmap[k];
       while (bitset != 0) {
         array[pos++] = (char) (base + numberOfTrailingZeros(bitset));

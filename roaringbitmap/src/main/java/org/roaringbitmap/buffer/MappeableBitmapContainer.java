@@ -383,8 +383,10 @@ public final class MappeableBitmapContainer extends MappeableContainer implement
     this.cardinality = 0;
     if (BufferUtil.isBackedBySimpleArray(bitmap)) {
       long[] b = this.bitmap.array();
-      for (int k = 0; k < b.length; k++) {
-        this.cardinality += Long.bitCount(b[k]);
+      int offset = this.bitmap.arrayOffset();
+      int n = this.bitmap.limit();
+      for (int k = 0; k < n; k++) {
+        this.cardinality += Long.bitCount(b[offset + k]);
       }
     } else {
       int m = this.bitmap.limit();
@@ -470,7 +472,7 @@ public final class MappeableBitmapContainer extends MappeableContainer implement
     int pos = 0;
     if (BufferUtil.isBackedBySimpleArray(bitmap)) {
       long[] b = bitmap.array();
-      BitSetUtil.arrayContainerBufferOf(0, b.length, array, b);
+      BitSetUtil.arrayContainerBufferOf(bitmap.arrayOffset(), bitmap.limit(), array, b);
     } else {
       int len = this.bitmap.limit();
       int base = 0;
@@ -1618,10 +1620,14 @@ public final class MappeableBitmapContainer extends MappeableContainer implement
   public char select(int j) {
     if (BufferUtil.isBackedBySimpleArray(this.bitmap)) {
       long[] b = this.bitmap.array();
+      int wordCount = this.bitmap.limit();
+      if (wordCount > b.length) {
+        wordCount = b.length;
+      }
       if ( // cardinality != -1 && // omitted as (-1>>>1) > j as j < (1<<16)
       cardinality >>> 1 < j && j < cardinality) {
         int leftover = cardinality - j;
-        for (int k = b.length - 1; k >= 0; --k) {
+        for (int k = wordCount - 1; k >= 0; --k) {
           long w = b[k];
           if (w != 0) {
             int bits = Long.bitCount(w);
@@ -1633,7 +1639,7 @@ public final class MappeableBitmapContainer extends MappeableContainer implement
         }
       } else {
         int leftover = j;
-        for (int k = 0; k < b.length; ++k) {
+        for (int k = 0; k < wordCount; ++k) {
           long w = b[k];
           if (w != 0) {
             int bits = Long.bitCount(w);
@@ -2007,7 +2013,11 @@ public final class MappeableBitmapContainer extends MappeableContainer implement
     int high = ((int) msb) << 16;
     if (BufferUtil.isBackedBySimpleArray(bitmap)) {
       long[] b = bitmap.array();
-      for (int x = 0; x < b.length; ++x) {
+      int n = bitmap.limit();
+      if (n > b.length) {
+        n = b.length;
+      }
+      for (int x = 0; x < n; ++x) {
         long w = b[x];
         while (w != 0) {
           ic.accept((x * 64 + numberOfTrailingZeros(w)) | high);
